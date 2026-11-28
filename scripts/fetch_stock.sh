@@ -14,13 +14,13 @@ mkdir -p "$DL" "$OUT/modules/vendor_boot" "$OUT/modules/vendor_dlkm" "$OUT/modul
 gh release download "$TAG" -R spike0en/nothing_archive -D "$DL" \
     -p "$TAG-image-boot.7z" -p "$TAG-image-logical.7z.*" -p "$TAG-hash.sha256"
 
-7z x -y -o"$OUT" "$DL/$TAG-image-boot.7z" boot.img vendor_boot.img >/dev/null
-7z x -y -o"$DL" "$DL/$TAG-image-logical.7z.001" vendor_dlkm.img system_dlkm.img >/dev/null
+7z x -y -bso0 -bsp0 -o"$OUT" "$DL/$TAG-image-boot.7z" boot.img vendor_boot.img
+7z x -y -bso0 -bsp0 -o"$DL" "$DL/$TAG-image-logical.7z.001" vendor_dlkm.img system_dlkm.img
 rm -f "$DL"/*.7z*
 
 for img in "$OUT/boot.img" "$OUT/vendor_boot.img" "$DL/vendor_dlkm.img" "$DL/system_dlkm.img"; do
-    want="$(awk -v n="*./$(basename "$img")" '$2 == n {print $1}' "$DL/$TAG-hash.sha256")"
-    test -n "$want"
+    want="$(awk -v n="$(basename "$img")" '{f = $2; sub(/^\*/, "", f); sub(/^\.\//, "", f)} f == n {print $1}' "$DL/$TAG-hash.sha256")"
+    [ -n "$want" ] || { echo "No published hash for $(basename "$img") in $TAG-hash.sha256" >&2; exit 1; }
     echo "$want  $img" | sha256sum -c -
 done
 

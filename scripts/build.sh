@@ -54,15 +54,7 @@ if ! grep -q '^config KSU_SUSFS$' "$SUKISU/kernel/Kconfig"; then
 fi
 
 SUSFS_PATCH="$SUSFS/kernel_patches/50_add_susfs_in_gki-android14-6.1.patch"
-if ! patch -d "$KERNEL" --batch --forward -p1 < "$SUSFS_PATCH"; then
-    reject="$KERNEL/fs/namespace.c.rej"
-    rejects="$(find "$KERNEL" -name '*.rej' -print)"
-    if [ "$rejects" != "$reject" ] ||
-        ! grep -q '^@@ -32,11 +32,21 @@' "$reject"; then
-        echo "Unexpected SUSFS patch rejects:" >&2
-        printf '%s\n' "$rejects" >&2
-        exit 1
-    fi
+fix_namespace_reject() {
     python3 - "$KERNEL/fs/namespace.c" <<'PY'
 from pathlib import Path
 import sys
@@ -98,8 +90,45 @@ source = source.replace(
 )
 path.write_text(source)
 PY
-    rm "$reject"
+}
+
+# Older 6.1 sublevels lack the <linux/dma-buf.h> include the hunk anchors on.
+fix_proc_base_reject() {
+    python3 - "$KERNEL/fs/proc/base.c" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text()
+anchor = "#include <trace/events/oom.h>\n"
+if source.count(anchor) != 1 or "#include <linux/susfs_def.h>" in source:
+    raise SystemExit("Unexpected proc/base.c include layout")
+block = (
+    "#if defined(CONFIG_KSU_SUSFS_SUS_MAP) || defined(CONFIG_KSU_SUSFS_OPEN_REDIRECT)\n"
+    "#include <linux/susfs_def.h>\n"
+    "#endif // #if defined(CONFIG_KSU_SUSFS_SUS_MAP) || defined(CONFIG_KSU_SUSFS_OPEN_REDIRECT)\n"
+    "\n"
+)
+path.write_text(source.replace(anchor, block + anchor, 1))
+PY
+}
+
+if ! patch -d "$KERNEL" --batch --forward -p1 < "$SUSFS_PATCH"; then
+    for reject in $(find "$KERNEL" -name '*.rej' -print); do
+        case "${reject#"$KERNEL"/}" in
+            fs/namespace.c.rej)
+                grep -q '^@@ -32,11 +32,21 @@' "$reject" && [ "$(grep -c '^@@' "$reject")" = 1 ] &&
+                    fix_namespace_reject ;;
+            fs/proc/base.c.rej)
+                grep -q '^@@ -100,6 +100,10 @@' "$reject" && [ "$(grep -c '^@@' "$reject")" = 1 ] &&
+                    fix_proc_base_reject ;;
+            *) false ;;
+        esac || { echo "Unexpected SUSFS patch reject: $reject" >&2; cat "$reject" >&2; exit 1; }
+        rm "$reject"
+    done
 fi
+grep -q '#include <linux/susfs_def.h>' "$KERNEL/fs/proc/base.c"
+grep -q 'susfs_is_current_ksu_domain' "$KERNEL/fs/namespace.c"
 cp -a "$SUSFS/kernel_patches/fs/." "$KERNEL/fs/"
 cp -a "$SUSFS/kernel_patches/include/linux/." "$KERNEL/include/linux/"
 
