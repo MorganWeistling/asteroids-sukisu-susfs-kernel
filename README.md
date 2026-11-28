@@ -12,7 +12,8 @@ compiled from the exact kernel source Nothing published for that firmware.
 
 | | |
 |---|---|
-| Firmware | Nothing OS **B4.0 / B4.1** (Android 16). See the release for the full list |
+| Firmware | B4.1-260928-1204 · B4.1-260810-1153 · B4.1-260618-1048 · B4.1-260414-1749 · B4.0-260225-1824 · B4.0-251229-2335 |
+| Not supported | B4.0-251021 / 251027 / 251118 (kernel 6.1.118: no matching source published) · Android 15 (V3.x) · Android 17 (C5.x) |
 | Root | SukiSU Nova `v3.0.0` (built in, not LKM) |
 | Hiding | SUSFS `v2.4.0` |
 | Manager | [SukiSU Nova v3.0.0](https://github.com/SukiSU-Nova/SukiSU-Nova/releases/tag/v3.0.0) |
@@ -89,6 +90,11 @@ is GPL-2.0.
 Ядро со **встроенным SukiSU Nova** и **SUSFS** для **Nothing Phone (3a)** (A059, *Asteroids*).
 Под **каждую прошивку Android 16 (Nothing OS 4.x)** собирается отдельный образ из
 точных исходников ядра, которые Nothing выложил для этой прошивки.
+
+**Поддерживаются:** B4.1-260928-1204, B4.1-260810-1153, B4.1-260618-1048, B4.1-260414-1749,
+B4.0-260225-1824, B4.0-251229-2335.
+**Не поддерживаются:** B4.0-251021, 251027 и 251118 (ядро 6.1.118, исходники которого Nothing
+не выложил), а также Android 15 (V3.x) и Android 17 (C5.x).
 
 ### Как исключается бутлуп
 
