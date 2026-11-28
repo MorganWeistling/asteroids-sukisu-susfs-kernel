@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
+# usage: build.sh FIRMWARE   (e.g. B4.1-260928-1204, see config/firmwares.list)
 set -euo pipefail
 
+FW="${1:?firmware}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$ROOT/work"
 DIST="$ROOT/dist"
+STOCK="$WORK/stock"
 CHECKOUT="$WORK/checkout"
 KERNEL="$WORK/Nothing-kernel"
 TOOLCHAIN="$CHECKOUT/prebuilts/clang/host/linux-x86"
@@ -13,6 +16,16 @@ OUT="$WORK/out"
 
 # shellcheck disable=SC1091
 source "$ROOT/config/versions.env"
+KERNEL_SHA="$(awk -v f="$FW" '$1 == f {print $2}' "$ROOT/config/firmwares.list")"
+if [ -z "$KERNEL_SHA" ]; then
+    echo "Firmware $FW is not in config/firmwares.list" >&2
+    exit 1
+fi
+
+mkdir -p "$STOCK"
+bash "$ROOT/scripts/fetch_stock.sh" "$FW" "$STOCK"
+KERNEL_EXPECTED_RELEASE="$(cat "$STOCK/release")"
+STOCK_SIGNING_CERT="$STOCK/signing.pem"
 
 checkout_pinned() {
     local repo="$1" ref="$2" sha="$3" dest="$4"
@@ -103,15 +116,23 @@ grep -qF 'source "drivers/kernelsu/Kconfig"' "$KERNEL/drivers/Kconfig" ||
 export PATH="$TOOLCHAIN/$CLANG_REV/bin:$PATH"
 export LOCALVERSION=""
 export KBUILD_CFLAGS="${KBUILD_CFLAGS:-} -DNT_PROJECT=Asteroids"
+KERNEL_VERSION="$(make -s -C "$KERNEL" kernelversion)"
+case "$KERNEL_EXPECTED_RELEASE" in
+    "$KERNEL_VERSION"-*) ;;
+    *)
+        echo "Stock release $KERNEL_EXPECTED_RELEASE is not kernel $KERNEL_VERSION; wrong source for $FW" >&2
+        exit 1
+        ;;
+esac
+KERNEL_EXPECTED_LOCALVERSION="${KERNEL_EXPECTED_RELEASE#"$KERNEL_VERSION"}"
 make -s -C "$KERNEL" O="$OUT" ARCH=arm64 LLVM=1 gki_defconfig
 "$KERNEL/scripts/kconfig/merge_config.sh" -m -O "$OUT" "$OUT/.config" \
     "$KERNEL/arch/arm64/configs/vendor/pineapple_GKI.config" \
     "$KERNEL/arch/arm64/configs/vendor/Asteroids.config" \
     "$ROOT/config/kernel.fragment"
 make -C "$KERNEL" O="$OUT" ARCH=arm64 LLVM=1 olddefconfig
-# Trust the stock B4.1 GKI module-signing key so signed system_dlkm modules
-# keep sig_ok and may export MODULE_SIG_PROTECT symbols.
-STOCK_SIGNING_CERT="$ROOT/config/stock-b4.1-module-signing.pem"
+# Trust this firmware's stock GKI module-signing key so signed system_dlkm
+# modules keep sig_ok and may export MODULE_SIG_PROTECT symbols.
 "$KERNEL/scripts/config" --file "$OUT/.config" \
     --set-str LOCALVERSION "$KERNEL_EXPECTED_LOCALVERSION" \
     --disable LOCALVERSION_AUTO \
@@ -163,7 +184,7 @@ for symbol in \
     CONFIG_GH_DBL \
     CONFIG_GH_MSGQ; do
     if grep -qx "$symbol=y" "$OUT/.config"; then
-        echo "$symbol must not be built-in; B4.1 vendor_boot loads the matching module" >&2
+        echo "$symbol must not be built-in; stock vendor_boot loads the matching module" >&2
         exit 1
     fi
 done
@@ -183,17 +204,34 @@ make -C "$KERNEL" O="$OUT" ARCH=arm64 LLVM=1 \
 
 test -s "$OUT/arch/arm64/boot/Image"
 test -s "$OUT/Module.symvers"
-openssl x509 -in "$STOCK_SIGNING_CERT" -outform DER -out "$WORK/stock-signing.der"
-python3 - "$OUT/arch/arm64/boot/Image" "$WORK/stock-signing.der" <<'PY'
+python3 - "$OUT/arch/arm64/boot/Image" "$STOCK/signing.der" <<'PY'
 import sys
 image, cert = (open(p, "rb").read() for p in sys.argv[1:])
 if cert not in image:
     raise SystemExit("Stock module-signing certificate is not embedded in Image")
 PY
+
+python3 "$ROOT/scripts/abicheck.py" "$OUT/Module.symvers" "$KERNEL_RELEASE" "$STOCK/signing.der" \
+    "$STOCK/modules/vendor_boot" "$STOCK/modules/vendor_dlkm" "$STOCK/modules/system_dlkm" |
+    tee "$DIST/abicheck.txt"
+
+BOOT="boot-A059-$FW-SukiSU-SUSFS.img"
+gzip -9n -c "$OUT/arch/arm64/boot/Image" > "$WORK/Image.gz"
+python3 "$ROOT/scripts/mkboot.py" "$STOCK/boot.img" "$WORK/Image.gz" "$DIST/$BOOT"
+python3 - "$DIST/$BOOT" "$OUT/arch/arm64/boot/Image" <<'PY'
+import gzip, struct, sys
+boot, image = (open(p, "rb").read() for p in sys.argv[1:])
+ksz = struct.unpack_from("<I", boot, 8)[0]
+if gzip.decompress(boot[4096:4096 + ksz]) != image:
+    raise SystemExit("boot image kernel does not round-trip to Image")
+PY
+
 cp "$OUT/arch/arm64/boot/Image" "$DIST/Image"
 cp "$OUT/Module.symvers" "$DIST/Module.symvers"
 cp "$OUT/.config" "$DIST/kernel.config"
 {
+    printf 'firmware=%s\n' "$FW"
+    printf 'stock_boot_sha256=%s\n' "$(sha256sum "$STOCK/boot.img" | cut -d' ' -f1)"
     printf 'kernel=%s\n' "$KERNEL_SHA"
     printf 'sukisu=%s\n' "$SUKISU_SHA"
     printf 'sukisu_mode=built-in\n'
@@ -201,10 +239,10 @@ cp "$OUT/.config" "$DIST/kernel.config"
     printf 'kernel_release=%s\n' "$KERNEL_RELEASE"
     printf 'kernel_config=gki_defconfig+vendor/pineapple_GKI.config+vendor/Asteroids.config+kernel.fragment\n'
     printf 'trim_unused_ksyms=disabled\n'
-    printf 'extra_trusted_key=stock-b4.1-module-signing.pem\n'
+    printf 'extra_trusted_key=%s\n' "$(openssl x509 -in "$STOCK_SIGNING_CERT" -noout -fingerprint -sha256 | cut -d= -f2)"
     printf 'clang=%s\n' "$CLANG_REV"
 } > "$DIST/source-revisions.txt"
 (
     cd "$DIST"
-    sha256sum Image Module.symvers kernel.config source-revisions.txt > SHA256SUMS
+    sha256sum "$BOOT" Image Module.symvers kernel.config source-revisions.txt abicheck.txt > SHA256SUMS
 )
