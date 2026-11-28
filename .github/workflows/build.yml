@@ -1,0 +1,41 @@
+name: Build Asteroids Android 16 SukiSU + SUSFS kernel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout build scripts
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential curl dwarves flex libelf-dev libssl-dev \
+            python-is-python3 python3 rsync zstd lz4
+
+      - name: Install repo launcher
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo \
+            -o "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Build Asteroids SukiSU and SUSFS kernel
+        run: bash scripts/build.sh
+
+      - name: Upload kernel artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: asteroids-a16-6.1.157-sukisu-susfs-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7

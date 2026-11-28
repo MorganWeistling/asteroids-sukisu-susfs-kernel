@@ -1,0 +1,10 @@
+CONFIG_KSU=y
+CONFIG_KSU_SUSFS=y
+# Keep remoteproc notification timeouts non-fatal, matching stock B4.1.
+# CONFIG_QCOM_PANIC_ON_NOTIF_TIMEOUT is not set
+# CONFIG_QCOM_PANIC_ON_PDR_NOTIF_TIMEOUT is not set
+# Avoid an immediate watchdog bite so pstore can preserve a panic trace.
+# CONFIG_QCOM_FORCE_WDOG_BITE_ON_PANIC is not set
+# Keep an LLCC uncorrectable ECC event from forcing a production-kernel panic.
+# CONFIG_EDAC_QCOM_LLCC_PANIC_ON_UE is not set
+# CONFIG_TRIM_UNUSED_KSYMS is not set
