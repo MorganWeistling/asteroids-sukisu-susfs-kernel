@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Gate a rebuilt kernel against every stock module of one firmware.
 
-usage: abicheck.py Module.symvers RELEASE SIGNING_DER VENDOR_BOOT_DIR VENDOR_DLKM_DIR SYSTEM_DLKM_DIR
+usage: abicheck.py Module.symvers OWN_BUILT_MODULE.ko SIGNING_DER VENDOR_BOOT_DIR VENDOR_DLKM_DIR SYSTEM_DLKM_DIR
 
 Fails (exit 1) on anything that would stop a stock module from loading:
-duplicate exports, CRC mismatches, unresolved imports, release mismatch, or a
+duplicate exports, CRC mismatches, unresolved imports, vermagic mismatch, or a
 system_dlkm module not signed by the trusted stock key (MODULE_SIG_PROTECT).
 """
 import os
@@ -76,8 +76,12 @@ def der_serial(cert):
     return cert[i:j + n]          # full INTEGER TLV
 
 
-def main(symvers, release, signing_der, *dirs):
-    release = open(release).read().strip() if os.path.isfile(release) else release
+def main(symvers, own_module, signing_der, *dirs):
+    # With MODVERSIONS the kernel ignores the release word of vermagic and
+    # compares only the rest (SMP preempt mod_unload modversions aarch64).
+    own_vermagic = module_info(own_module)[2]
+    release = own_vermagic.split()[0]
+    own_flags = own_vermagic.split()[1:]
     builtin = {}
     for line in open(symvers):
         p = line.rstrip("\n").split("\t")
@@ -110,8 +114,10 @@ def main(symvers, release, signing_der, *dirs):
                     errors.append(f"CRC mismatch {name}: {s}")
             elif s not in exported_by:
                 errors.append(f"unresolved {name}: {s}")
-        if vermagic and vermagic.split()[0] != release:
-            errors.append(f"vermagic {name}: {vermagic.split()[0]} != {release}")
+        if vermagic is None:
+            errors.append(f"no vermagic in {name}")
+        elif vermagic.split()[1:] != own_flags:
+            errors.append(f"vermagic {name}: '{vermagic}' vs kernel '{own_vermagic}'")
         if d == dirs[-1] and exp:
             if sig is None or serial not in sig:
                 errors.append(f"system_dlkm module {name} not signed by the trusted stock key")

@@ -240,7 +240,9 @@ if cert not in image:
     raise SystemExit("Stock module-signing certificate is not embedded in Image")
 PY
 
-python3 "$ROOT/scripts/abicheck.py" "$OUT/Module.symvers" "$KERNEL_RELEASE" "$STOCK/signing.der" \
+OWN_MODULE="$(find "$OUT" -name "*.ko" -print -quit)"
+test -n "$OWN_MODULE"
+python3 "$ROOT/scripts/abicheck.py" "$OUT/Module.symvers" "$OWN_MODULE" "$STOCK/signing.der" \
     "$STOCK/modules/vendor_boot" "$STOCK/modules/vendor_dlkm" "$STOCK/modules/system_dlkm" |
     tee "$DIST/abicheck.txt"
 
